@@ -43,6 +43,10 @@ fn main() -> eframe::Result<()> {
         .with_inner_size([1060.0, 740.0])
         .with_min_inner_size([860.0, 600.0]);
 
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+
     if is_screenshot {
         viewport = viewport.with_active(false);
         #[cfg(windows)]

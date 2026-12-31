@@ -68,6 +68,9 @@ pub struct MigratorApp {
     frame_count: u32,
     screenshot_requested: bool,
     screenshot_saved: bool,
+    screenshot_saved_flag: Arc<AtomicBool>,
+    repaint_pump_started: bool,
+    post_save_frames: u32,
 
     // Discord state
     discord_token: String,
@@ -214,6 +217,9 @@ impl MigratorApp {
             frame_count: 0,
             screenshot_requested: false,
             screenshot_saved: false,
+            screenshot_saved_flag: Arc::new(AtomicBool::new(false)),
+            repaint_pump_started: false,
+            post_save_frames: 0,
 
             discord_token,
             show_discord_token: false,
@@ -761,12 +767,31 @@ impl MigratorApp {
             return;
         };
 
+        if !self.repaint_pump_started {
+            self.repaint_pump_started = true;
+            let ctx_pump = ctx.clone();
+            let done_flag = self.screenshot_saved_flag.clone();
+            std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                while !done_flag.load(Ordering::Relaxed)
+                    && start.elapsed() < std::time::Duration::from_secs(45)
+                {
+                    ctx_pump.request_repaint();
+                    std::thread::sleep(std::time::Duration::from_millis(8));
+                }
+            });
+        }
+
         self.frame_count += 1;
         if !self.screenshot_saved {
             ctx.request_repaint();
+            ctx.request_repaint_after(std::time::Duration::from_millis(8));
         }
 
-        if self.frame_count >= 120 && !self.screenshot_requested {
+        if self.frame_count >= 120
+            && (!self.screenshot_requested
+                || (!self.screenshot_saved && self.frame_count % 20 == 0))
+        {
             self.screenshot_requested = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
         }
@@ -784,6 +809,7 @@ impl MigratorApp {
         if let Some(color_img) = captured {
             if !self.screenshot_saved {
                 self.screenshot_saved = true;
+                self.screenshot_saved_flag.store(true, Ordering::Relaxed);
                 if let Some(parent) = target_path.parent() {
                     if !parent.as_os_str().is_empty() {
                         let _ = std::fs::create_dir_all(parent);
@@ -797,9 +823,19 @@ impl MigratorApp {
                     .flat_map(|c| [c.r(), c.g(), c.b(), c.a()])
                     .collect();
                 if let Some(buf) = image::RgbaImage::from_raw(width, height, rgba_bytes) {
-                    let _ = buf.save(&target_path);
+                    if let Err(e) = buf.save(&target_path) {
+                        eprintln!("Failed saving screenshot to {}: {}", target_path.display(), e);
+                    }
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+
+        if self.screenshot_saved {
+            self.post_save_frames += 1;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            if self.post_save_frames >= 10 {
+                std::process::exit(0);
             }
         }
     }
@@ -1382,7 +1418,9 @@ impl eframe::App for MigratorApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.save_settings();
+        if self.screenshot_path.is_none() {
+            self.save_settings();
+        }
     }
 }
 

@@ -26,3 +26,6 @@ winit = "0.30"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = "0.30"
+
+[build-dependencies]
+winresource = "0.1"
